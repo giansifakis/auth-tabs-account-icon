@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: Auth Tabs & Account Icon + Registrants
- * Description: AJAX login/registration tabs and account icon shortcodes + Registrants admin list/edit/export. Shortcodes: [auth_tabs], [auth_tabs_it], [account_icon], [account_icon_it].
- * Version: 1.2
+ * Description: AJAX login/registration tabs, forgot password, account icon shortcodes + Registrants admin list/edit/export.
+ * Version: 1.3
  * Author: Giannis Sifakis
  * Author URI: https://www.linkedin.com/in/giannis-sifakis-03b30b240/
  * Text Domain: auth-tabs-account-icon
@@ -27,6 +27,9 @@ add_action('wp_ajax_my_ajax_register', 'my_ajax_register');
 
 add_action('wp_ajax_nopriv_my_ajax_login', 'my_ajax_login');
 add_action('wp_ajax_my_ajax_login', 'my_ajax_login');
+
+add_action('wp_ajax_nopriv_my_ajax_forgot_password', 'my_ajax_forgot_password');
+add_action('wp_ajax_my_ajax_forgot_password', 'my_ajax_forgot_password');
 
 function my_auth_tabs_assets() {
   // Make sure jQuery is present BEFORE Select2 and our inline code
@@ -82,6 +85,15 @@ function my_auth_tabs_assets() {
   .auth-actions button{padding:.7rem 1.1rem;border-radius:12px;border:1px solid transparent;background:#523760;color:#fff;font-weight:700;cursor:pointer;transition:transform .05s ease,box-shadow .2s ease}
   .auth-actions button:hover{box-shadow:0 6px 16px rgba(82,55,96,.25)}
   .auth-actions button:active{transform:translateY(1px)}
+  .auth-forgot-wrap{margin-top:14px}
+  .auth-forgot-link{background:transparent;border:0;padding:0;color:#523760;font-weight:700;cursor:pointer;font-size:.92rem;text-decoration:underline;text-underline-offset:3px}
+  .auth-forgot-link:hover{color:#362544}
+  .auth-forgot-form{display:none;margin-top:16px;padding-top:16px;border-top:1px solid #eee}
+  .auth-forgot-form.is-open{display:block}
+  .auth-forgot-help{margin:0 0 14px;color:#5d5267;font-size:.94rem}
+  .auth-forgot-form .auth-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .auth-actions .auth-forgot-cancel{background:transparent;color:#523760;border-color:#d9d6de}
+  .auth-actions .auth-forgot-cancel:hover{box-shadow:none;background:#f6f6f8}
   .auth-msg{margin:.8rem 0 0;padding:.65rem .8rem;border-radius:10px;font-size:.95rem;display:none}
   .auth-msg.show{display:block}
   .auth-msg.error{background:#FDE8EF;border:1px solid #F5B6CB;color:#6B1432}
@@ -109,6 +121,7 @@ function my_auth_tabs_assets() {
     'ajax_url'        => admin_url('admin-ajax.php'),
     'register_nonce'  => wp_create_nonce('my_register_nonce'),
     'login_nonce'     => wp_create_nonce('my_login_nonce'),
+    'forgot_nonce'    => wp_create_nonce('my_forgot_password_nonce'),
     'redirect'        => '/e-learning', // default (English)
   ]) . ';' . my_auth_tabs_inline_js());
 }
@@ -134,6 +147,36 @@ function my_auth_tabs_inline_js(){
     if(e.target.matches('.auth-tab-buttons button')){
       e.preventDefault();
       setActive(e.target.dataset.tab);
+    }
+  });
+
+  document.addEventListener('click', function(e){
+    const forgotBtn = e.target.closest && e.target.closest('.auth-forgot-link');
+    if(forgotBtn){
+      e.preventDefault();
+      const panel = forgotBtn.closest('.auth-panel');
+      const form = panel ? panel.querySelector('.auth-forgot-form') : null;
+      if(form){
+        form.classList.add('is-open');
+        const email = form.querySelector('input[name="user_email"]');
+        if(email) email.focus();
+      }
+      return;
+    }
+
+    const cancelBtn = e.target.closest && e.target.closest('.auth-forgot-cancel');
+    if(cancelBtn){
+      e.preventDefault();
+      const form = cancelBtn.closest('.auth-forgot-form');
+      if(form){
+        form.classList.remove('is-open');
+        form.reset();
+        const msg = form.querySelector('.auth-msg');
+        if(msg){
+          msg.classList.remove('show','error','success');
+          msg.textContent = '';
+        }
+      }
     }
   });
 
@@ -252,6 +295,31 @@ function my_auth_tabs_inline_js(){
         showMsg(f, 'error', (json.data && json.data.message) ? json.data.message : 'Invalid credentials.');
       }
     }
+
+    // Forgot Password
+    if(e.target.matches('.form-forgot-password')){
+      e.preventDefault();
+
+      const f = e.target;
+      const data = new FormData(f);
+      data.append('action', 'my_ajax_forgot_password');
+      data.append('_ajax_nonce', AUTH_TABS.forgot_nonce);
+
+      const res = await fetch(AUTH_TABS.ajax_url, {
+        method:'POST',
+        body:data,
+        credentials:'same-origin'
+      });
+
+      const json = await res.json();
+
+      if(json.success){
+        showMsg(f, 'success', json.data && json.data.message ? json.data.message : 'If an account exists for this email, a password reset link has been sent.');
+        f.reset();
+      }else{
+        showMsg(f, 'error', (json.data && json.data.message) ? json.data.message : 'Could not send password reset email.');
+      }
+    }
   });
 
   document.addEventListener('DOMContentLoaded', function(){
@@ -275,6 +343,58 @@ function my_get_countries_list(){
     "" => "Select your country",
     "AF"=>"Afghanistan","AX"=>"Åland Islands","AL"=>"Albania","DZ"=>"Algeria","AS"=>"American Samoa","AD"=>"Andorra","AO"=>"Angola","AI"=>"Anguilla","AQ"=>"Antarctica","AG"=>"Antigua and Barbuda","AR"=>"Argentina","AM"=>"Armenia","AW"=>"Aruba","AU"=>"Australia","AT"=>"Austria","AZ"=>"Azerbaijan","BS"=>"Bahamas","BH"=>"Bahrain","BD"=>"Bangladesh","BB"=>"Barbados","BY"=>"Belarus","BE"=>"Belgium","BZ"=>"Belize","BJ"=>"Benin","BM"=>"Bermuda","BT"=>"Bhutan","BO"=>"Bolivia","BQ"=>"Bonaire, Sint Eustatius and Saba","BA"=>"Bosnia and Herzegovina","BW"=>"Botswana","BV"=>"Bouvet Island","BR"=>"Brazil","IO"=>"British Indian Ocean Territory","BN"=>"Brunei Darussalam","BG"=>"Bulgaria","BF"=>"Burkina Faso","BI"=>"Burundi","KH"=>"Cambodia","CM"=>"Cameroon","CA"=>"Canada","CV"=>"Cabo Verde","KY"=>"Cayman Islands","CF"=>"Central African Republic","TD"=>"Chad","CL"=>"Chile","CN"=>"China","CX"=>"Christmas Island","CC"=>"Cocos (Keeling) Islands","CO"=>"Colombia","KM"=>"Comoros","CG"=>"Congo","CD"=>"Congo, Democratic Republic of the","CK"=>"Cook Islands","CR"=>"Costa Rica","CI"=>"Côte d’Ivoire","HR"=>"Croatia","CU"=>"Cuba","CW"=>"Curaçao","CY"=>"Cyprus","CZ"=>"Czechia","DK"=>"Denmark","DJ"=>"Djibouti","DM"=>"Dominica","DO"=>"Dominican Republic","EC"=>"Ecuador","EG"=>"Egypt","SV"=>"El Salvador","GQ"=>"Equatorial Guinea","ER"=>"Eritrea","EE"=>"Estonia","SZ"=>"Eswatini","ET"=>"Ethiopia","FK"=>"Falkland Islands","FO"=>"Faroe Islands","FJ"=>"Fiji","FI"=>"Finland","FR"=>"France","GF"=>"French Guiana","PF"=>"French Polynesia","TF"=>"French Southern Territories","GA"=>"Gabon","GM"=>"Gambia","GE"=>"Georgia","DE"=>"Germany","GH"=>"Ghana","GI"=>"Gibraltar","GR"=>"Greece","GL"=>"Greenland","GD"=>"Grenada","GP"=>"Guadeloupe","GU"=>"Guam","GT"=>"Guatemala","GG"=>"Guernsey","GN"=>"Guinea","GW"=>"Guinea-Bissau","GY"=>"Guyana","HT"=>"Haiti","HM"=>"Heard Island and McDonald Islands","VA"=>"Holy See","HN"=>"Honduras","HK"=>"Hong Kong","HU"=>"Hungary","IS"=>"Iceland","IN"=>"India","ID"=>"Indonesia","IR"=>"Iran","IQ"=>"Iraq","IE"=>"Ireland","IM"=>"Isle of Man","IL"=>"Israel","IT"=>"Italy","JM"=>"Jamaica","JP"=>"Japan","JE"=>"Jersey","JO"=>"Jordan","KZ"=>"Kazakhstan","KE"=>"Kenya","KI"=>"Kiribati","KP"=>"Korea, North","KR"=>"Korea, South","KW"=>"Kuwait","KG"=>"Kyrgyzstan","LA"=>"Laos","LV"=>"Latvia","LB"=>"Lebanon","LS"=>"Lesotho","LR"=>"Liberia","LY"=>"Libya","LI"=>"Liechtenstein","LT"=>"Lithuania","LU"=>"Luxembourg","MO"=>"Macao","MG"=>"Madagascar","MW"=>"Malawi","MY"=>"Malaysia","MV"=>"Maldives","ML"=>"Mali","MT"=>"Malta","MH"=>"Marshall Islands","MQ"=>"Martinique","MR"=>"Mauritania","MU"=>"Mauritius","YT"=>"Mayotte","MX"=>"Mexico","FM"=>"Micronesia","MD"=>"Moldova","MC"=>"Monaco","MN"=>"Mongolia","ME"=>"Montenegro","MS"=>"Montserrat","MA"=>"Morocco","MZ"=>"Mozambique","MM"=>"Myanmar","NA"=>"Namibia","NR"=>"Nauru","NP"=>"Nepal","NL"=>"Netherlands","NC"=>"New Caledonia","NZ"=>"New Zealand","NI"=>"Nicaragua","NE"=>"Niger","NG"=>"Nigeria","NU"=>"Niue","NF"=>"Norfolk Island","MK"=>"North Macedonia","MP"=>"Northern Mariana Islands","NO"=>"Norway","OM"=>"Oman","PK"=>"Pakistan","PW"=>"Palau","PS"=>"Palestine, State of","PA"=>"Panama","PG"=>"Papua New Guinea","PY"=>"Paraguay","PE"=>"Peru","PH"=>"Philippines","PN"=>"Pitcairn","PL"=>"Poland","PT"=>"Portugal","PR"=>"Puerto Rico","QA"=>"Qatar","RE"=>"Réunion","RO"=>"Romania","RU"=>"Russia","RW"=>"Rwanda","BL"=>"Saint Barthélemy","SH"=>"Saint Helena, Ascension and Tristan da Cunha","KN"=>"Saint Kitts and Nevis","LC"=>"Saint Lucia","MF"=>"Saint Martin (French part)","PM"=>"Saint Pierre and Miquelon","VC"=>"Saint Vincent and the Grenadines","WS"=>"Samoa","SM"=>"San Marino","ST"=>"Sao Tome and Principe","SA"=>"Saudi Arabia","SN"=>"Senegal","RS"=>"Serbia","SC"=>"Seychelles","SL"=>"Sierra Leone","SG"=>"Singapore","SX"=>"Sint Maarten (Dutch part)","SK"=>"Slovakia","SI"=>"Slovenia","SB"=>"Solomon Islands","SO"=>"Somalia","ZA"=>"South Africa","GS"=>"South Georgia and the South Sandwich Islands","SS"=>"South Sudan","ES"=>"Spain","LK"=>"Sri Lanka","SD"=>"Sudan","SR"=>"Suriname","SJ"=>"Svalbard and Jan Mayen","SE"=>"Sweden","CH"=>"Switzerland","SY"=>"Syria","TW"=>"Taiwan","TJ"=>"Tajikistan","TZ"=>"Tanzania","TH"=>"Thailand","TL"=>"Timor-Leste","TG"=>"Togo","TK"=>"Tokelau","TO"=>"Tonga","TT"=>"Trinidad and Tobago","TN"=>"Tunisia","TR"=>"Türkiye","TM"=>"Turkmenistan","TC"=>"Turks and Caicos Islands","TV"=>"Tuvalu","UG"=>"Uganda","UA"=>"Ukraine","AE"=>"United Arab Emirates","GB"=>"United Kingdom","US"=>"United States","UM"=>"U.S. Outlying Islands","UY"=>"Uruguay","UZ"=>"Uzbekistan","VU"=>"Vanuatu","VE"=>"Venezuela","VN"=>"Viet Nam","VG"=>"Virgin Islands (British)","VI"=>"Virgin Islands (U.S.)","WF"=>"Wallis and Futuna","EH"=>"Western Sahara","YE"=>"Yemen","ZM"=>"Zambia","ZW"=>"Zimbabwe"
   ];
+}
+
+function my_auth_tabs_render_forgot_password_form($args = []){
+  $defaults = [
+    'lang'              => 'en',
+    'link'              => 'Forgot password?',
+    'help'              => 'Enter your email address and we will send you a password reset link.',
+    'email_label'       => 'Email address',
+    'email_placeholder' => 'your@email.com',
+    'submit'            => 'Send reset link',
+    'cancel'            => 'Cancel',
+  ];
+
+  $t = wp_parse_args($args, $defaults);
+  $field_id = function_exists('wp_unique_id') ? wp_unique_id('forgot_email_') : 'forgot_email_' . uniqid();
+
+  ob_start(); ?>
+    <div class="auth-forgot-wrap">
+      <button type="button" class="auth-forgot-link">
+        <?php echo esc_html($t['link']); ?>
+      </button>
+    </div>
+
+    <form class="form-forgot-password auth-forgot-form" autocomplete="on" novalidate>
+      <input type="hidden" name="reset_lang" value="<?php echo esc_attr($t['lang']); ?>">
+
+      <p class="auth-forgot-help">
+        <?php echo esc_html($t['help']); ?>
+      </p>
+
+      <div class="auth-field">
+        <label for="<?php echo esc_attr($field_id); ?>">
+          <?php echo esc_html($t['email_label']); ?>
+        </label>
+        <input
+          type="email"
+          id="<?php echo esc_attr($field_id); ?>"
+          name="user_email"
+          placeholder="<?php echo esc_attr($t['email_placeholder']); ?>"
+          required
+        >
+      </div>
+
+      <div class="auth-msg" aria-live="polite"></div>
+
+      <div class="auth-actions">
+        <button type="submit"><?php echo esc_html($t['submit']); ?></button>
+        <button type="button" class="auth-forgot-cancel"><?php echo esc_html($t['cancel']); ?></button>
+      </div>
+    </form>
+  <?php
+  return ob_get_clean();
 }
 
 function my_auth_tabs_shortcode($atts){
@@ -394,6 +514,7 @@ function my_auth_tabs_shortcode($atts){
           <button type="submit">Log in</button>
         </div>
       </form>
+      <?php echo my_auth_tabs_render_forgot_password_form(); ?>
     </div>
   </div>
   <?php
@@ -497,6 +618,123 @@ function my_ajax_login(){
 
   wp_send_json_success(['message'=>'Login successful!']);
 }
+
+function my_ajax_forgot_password(){
+  check_ajax_referer('my_forgot_password_nonce');
+
+  $email = isset($_POST['user_email']) ? sanitize_email($_POST['user_email']) : '';
+  $lang  = isset($_POST['reset_lang']) ? sanitize_key($_POST['reset_lang']) : 'en';
+
+  $messages = [
+    'en' => [
+      'invalid' => 'Please enter a valid email address.',
+      'success' => 'If an account exists for this email, a password reset link has been sent.',
+      'failed'  => 'The password reset email could not be sent. Please try again later.',
+    ],
+    'it' => [
+      'invalid' => 'Inserisci un indirizzo email valido.',
+      'success' => 'Se esiste un account con questa email, è stato inviato un link per reimpostare la password.',
+      'failed'  => 'Non è stato possibile inviare l’email di reset. Riprova più tardi.',
+    ],
+    'es' => [
+      'invalid' => 'Introduce un correo electrónico válido.',
+      'success' => 'Si existe una cuenta con este correo, se ha enviado un enlace para restablecer la contraseña.',
+      'failed'  => 'No se pudo enviar el correo de restablecimiento. Inténtalo de nuevo más tarde.',
+    ],
+    'nl' => [
+      'invalid' => 'Vul een geldig e-mailadres in.',
+      'success' => 'Als er een account bestaat met dit e-mailadres, is er een resetlink verzonden.',
+      'failed'  => 'De resetmail kon niet worden verzonden. Probeer het later opnieuw.',
+    ],
+    'gr' => [
+      'invalid' => 'Παρακαλώ συμπλήρωσε μια έγκυρη ηλεκτρονική διεύθυνση.',
+      'success' => 'Αν υπάρχει λογαριασμός με αυτό το email, έχει σταλεί σύνδεσμος επαναφοράς κωδικού.',
+      'failed'  => 'Δεν ήταν δυνατή η αποστολή του email επαναφοράς. Παρακαλώ δοκίμασε ξανά αργότερα.',
+    ],
+    'de' => [
+      'invalid' => 'Bitte gib eine gültige E-Mail-Adresse ein.',
+      'success' => 'Wenn ein Konto mit dieser E-Mail-Adresse existiert, wurde ein Link zum Zurücksetzen des Passworts gesendet.',
+      'failed'  => 'Die E-Mail zum Zurücksetzen des Passworts konnte nicht gesendet werden. Bitte versuche es später erneut.',
+    ],
+  ];
+
+  $m = isset($messages[$lang]) ? $messages[$lang] : $messages['en'];
+
+  if(empty($email) || !is_email($email)){
+    wp_send_json_error(['message' => $m['invalid']]);
+  }
+
+  $user = get_user_by('email', $email);
+
+  /*
+   * Security note:
+   * Always return the same success message if the email format is valid,
+   * so visitors cannot check which email addresses are registered.
+   */
+  if($user){
+    $result = retrieve_password($user->user_login);
+
+    if(is_wp_error($result)){
+      wp_send_json_error(['message' => $m['failed']]);
+    }
+  }
+
+  wp_send_json_success(['message' => $m['success']]);
+}
+
+
+/**
+ * =========================================================
+ * FRONTEND: Subscriber Redirects
+ * =========================================================
+ */
+
+// After native WordPress login, send Subscribers to homepage instead of wp-admin.
+add_filter('login_redirect', 'my_auth_tabs_subscriber_login_redirect', 10, 3);
+
+function my_auth_tabs_subscriber_login_redirect($redirect_to, $requested_redirect_to, $user){
+  if($user instanceof WP_User && in_array('subscriber', (array) $user->roles, true)){
+    return home_url('/');
+  }
+
+  return $redirect_to;
+}
+
+// If a Subscriber manually visits /wp-admin/, send them back to homepage.
+add_action('admin_init', 'my_auth_tabs_block_subscriber_wp_admin');
+
+function my_auth_tabs_block_subscriber_wp_admin(){
+  if(!is_user_logged_in()){
+    return;
+  }
+
+  if(function_exists('wp_doing_ajax') && wp_doing_ajax()){
+    return;
+  }
+
+  $user = wp_get_current_user();
+
+  if($user instanceof WP_User && in_array('subscriber', (array) $user->roles, true)){
+    wp_safe_redirect(home_url('/'));
+    exit;
+  }
+}
+
+// Optional: hide WordPress admin bar for Subscribers on the frontend.
+add_filter('show_admin_bar', 'my_auth_tabs_hide_admin_bar_for_subscribers');
+
+function my_auth_tabs_hide_admin_bar_for_subscribers($show){
+  if(is_user_logged_in()){
+    $user = wp_get_current_user();
+
+    if($user instanceof WP_User && in_array('subscriber', (array) $user->roles, true)){
+      return false;
+    }
+  }
+
+  return $show;
+}
+
 
 /**
  * =========================================================
@@ -807,6 +1045,15 @@ function my_auth_tabs_it_shortcode($atts){
           <button type="submit">Accedi</button>
         </div>
       </form>
+      <?php echo my_auth_tabs_render_forgot_password_form([
+        'lang'              => 'it',
+        'link'              => 'Password dimenticata?',
+        'help'              => 'Inserisci il tuo indirizzo email e ti invieremo un link per reimpostare la password.',
+        'email_label'       => 'Indirizzo email',
+        'email_placeholder' => 'nome@email.com',
+        'submit'            => 'Invia link di reset',
+        'cancel'            => 'Annulla',
+      ]); ?>
     </div>
   </div>
   <?php
@@ -992,6 +1239,15 @@ function my_auth_tabs_es_shortcode($atts){
           <button type="submit">Iniciar sesión</button>
         </div>
       </form>
+      <?php echo my_auth_tabs_render_forgot_password_form([
+        'lang'              => 'es',
+        'link'              => '¿Has olvidado tu contraseña?',
+        'help'              => 'Introduce tu correo electrónico y te enviaremos un enlace para restablecer la contraseña.',
+        'email_label'       => 'Correo electrónico',
+        'email_placeholder' => 'nombre@email.com',
+        'submit'            => 'Enviar enlace',
+        'cancel'            => 'Cancelar',
+      ]); ?>
     </div>
   </div>
   <?php
@@ -1176,6 +1432,15 @@ function my_auth_tabs_nl_shortcode($atts){
           <button type="submit">Inloggen</button>
         </div>
       </form>
+      <?php echo my_auth_tabs_render_forgot_password_form([
+        'lang'              => 'nl',
+        'link'              => 'Wachtwoord vergeten?',
+        'help'              => 'Vul je e-mailadres in en we sturen je een link om je wachtwoord opnieuw in te stellen.',
+        'email_label'       => 'E-mailadres',
+        'email_placeholder' => 'naam@email.com',
+        'submit'            => 'Resetlink verzenden',
+        'cancel'            => 'Annuleren',
+      ]); ?>
     </div>
   </div>
   <?php
@@ -1361,6 +1626,15 @@ function my_auth_tabs_gr_shortcode($atts){
           <button type="submit">Σύνδεση</button>
         </div>
       </form>
+      <?php echo my_auth_tabs_render_forgot_password_form([
+        'lang'              => 'gr',
+        'link'              => 'Ξέχασες τον κωδικό σου;',
+        'help'              => 'Συμπλήρωσε το email σου και θα σου στείλουμε έναν σύνδεσμο επαναφοράς κωδικού.',
+        'email_label'       => 'Ηλεκτρονική διεύθυνση',
+        'email_placeholder' => 'name@email.com',
+        'submit'            => 'Αποστολή συνδέσμου',
+        'cancel'            => 'Άκυρο',
+      ]); ?>
     </div>
   </div>
   <?php
@@ -1548,6 +1822,15 @@ function my_auth_tabs_de_shortcode($atts){
           <button type="submit">Anmelden</button>
         </div>
       </form>
+      <?php echo my_auth_tabs_render_forgot_password_form([
+        'lang'              => 'de',
+        'link'              => 'Passwort vergessen?',
+        'help'              => 'Gib deine E-Mail-Adresse ein und wir senden dir einen Link zum Zurücksetzen des Passworts.',
+        'email_label'       => 'E-Mail-Adresse',
+        'email_placeholder' => 'name@email.com',
+        'submit'            => 'Reset-Link senden',
+        'cancel'            => 'Abbrechen',
+      ]); ?>
     </div>
   </div>
   <?php
